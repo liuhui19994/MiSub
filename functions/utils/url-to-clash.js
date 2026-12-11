@@ -475,9 +475,14 @@ function parseVmessUrl(url) {
         };
 
         // 网络类型
+        // 注意：vmess 的「tcp + HTTP 伪装」在分享链接里是 net=tcp、type=http，
+        // 伪装类型存在 config.type 而不是 config.net，必须单独识别，否则 http-opts 会整体丢失，
+        // 生成出「裸 vmess over tcp+tls」，服务端握手直接失败（v2rayN 能连、Clash 全家连不上）。
         const network = config.net || 'tcp';
-        if (network !== 'tcp') {
-            proxy.network = network;
+        const obfsType = String(config.type || '').toLowerCase();
+        const isTcpHttpObfs = network === 'tcp' && obfsType === 'http';
+        if (network !== 'tcp' || isTcpHttpObfs) {
+            proxy.network = isTcpHttpObfs ? 'http' : network;
         }
 
         // WebSocket 配置
@@ -512,14 +517,23 @@ function parseVmessUrl(url) {
             }
         }
 
-        // HTTP 配置
-        if (network === 'http') {
+        // HTTP 伪装（tcp + type=http，或 net=http）
+        // mihomo 要求 path 为数组、headers.Host 为数组；Host 缺失时回落到服务器地址，
+        // 不能输出空数组，否则 mihomo 解析 http-opts 会报错。
+        if (isTcpHttpObfs || network === 'http') {
+            const hostList = config.host
+                ? String(config.host)
+                      .split(',')
+                      .map((h) => h.trim())
+                      .filter(Boolean)
+                : [config.add || config.sni].filter(Boolean);
             const httpOpts = {
-                path: config.path || '/',
-                headers: {
-                    Host: config.host ? config.host.split(',').map((h) => h.trim()) : [],
-                },
+                method: 'GET',
+                path: [config.path || '/'],
             };
+            if (hostList.length > 0) {
+                httpOpts.headers = { Host: hostList };
+            }
             proxy['http-opts'] = httpOpts;
         }
 
